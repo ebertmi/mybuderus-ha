@@ -87,3 +87,60 @@ async def test_sensor_unique_id_format(hass, coordinator, entry):
     desc = SENSORS[0]
     sensor = MyBuderusSensor(coordinator, desc, entry)
     assert sensor.unique_id == f"test_entry_{desc.key}"
+
+
+# --- Energy sensors ---
+
+@pytest.fixture
+def energy_coordinator(hass, entry, coordinator):
+    import aiohttp
+    from custom_components.mybuderus.energy import MyBuderusEnergyCoordinator
+
+    coord = MyBuderusEnergyCoordinator(
+        hass, MagicMock(spec=aiohttp.ClientSession), entry, coordinator
+    )
+    coord.data = {
+        "electricity_total": 12.0,
+        "/heatSources/emon/total/compressor": 12.0,
+        "/heatSources/emon/total/eheater": 0.0,
+        "/heatSources/emon/total/outputProduced": 40.0,
+        "/heatSources/emon/ch/compressor": None,
+        "/heatSources/emon/dhw/compressor": 5.0,
+    }
+    coord.last_update_success = True
+    return coord
+
+
+@pytest.mark.asyncio
+async def test_energy_sensors_created(hass, coordinator, energy_coordinator, entry):
+    from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+    from custom_components.mybuderus.const import ENERGY_SENSORS
+    from custom_components.mybuderus.sensor import MyBuderusEnergySensor
+
+    entities = [
+        MyBuderusEnergySensor(energy_coordinator, desc, entry)
+        for desc in ENERGY_SENSORS
+    ]
+    assert len(entities) == 6
+    for ent in entities:
+        assert ent.entity_description.device_class == SensorDeviceClass.ENERGY
+        assert ent.entity_description.state_class == SensorStateClass.TOTAL_INCREASING
+        assert ent.entity_description.native_unit_of_measurement == "kWh"
+    assert len({e.unique_id for e in entities}) == 6
+
+
+@pytest.mark.asyncio
+async def test_energy_sensor_value_and_unavailable_when_none(
+    hass, coordinator, energy_coordinator, entry
+):
+    from custom_components.mybuderus.const import ENERGY_SENSORS
+    from custom_components.mybuderus.sensor import MyBuderusEnergySensor
+
+    by_key = {d.key: d for d in ENERGY_SENSORS}
+    total = MyBuderusEnergySensor(
+        energy_coordinator, by_key["energy_electricity_total"], entry
+    )
+    heating = MyBuderusEnergySensor(energy_coordinator, by_key["energy_heating"], entry)
+    assert total.native_value == 12.0
+    assert total.available is True
+    assert heating.available is False

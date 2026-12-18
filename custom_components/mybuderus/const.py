@@ -6,7 +6,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfEnergy, UnitOfTemperature
 
 DOMAIN = "mybuderus"
 
@@ -145,4 +145,26 @@ SENSORS: tuple[MyBuderusSensorDescription, ...] = (
         resource_path="/system/seasonOptimizer/mode",
         device_class=SensorDeviceClass.ENUM,
     ),
+)
+
+
+def _energy(key: str, name: str, resource_path: str) -> MyBuderusSensorDescription:
+    return MyBuderusSensorDescription(
+        key=key,
+        name=name,
+        resource_path=resource_path,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    )
+
+
+# resource_path is the key in MyBuderusEnergyCoordinator.data
+ENERGY_SENSORS: tuple[MyBuderusSensorDescription, ...] = (
+    _energy("energy_electricity_total", "Stromverbrauch Wärmepumpe", ENERGY_TOTAL_KEY),
+    _energy("energy_compressor", "Stromverbrauch Kompressor", "/heatSources/emon/total/compressor"),
+    _energy("energy_eheater", "Stromverbrauch Heizstab", "/heatSources/emon/total/eheater"),
+    _energy("energy_heat_produced", "Erzeugte Wärme", "/heatSources/emon/total/outputProduced"),
+    _energy("energy_heating", "Stromverbrauch Heizung", "/heatSources/emon/ch/compressor"),
+    _energy("energy_dhw", "Stromverbrauch Warmwasser", "/heatSources/emon/dhw/compressor"),
 )

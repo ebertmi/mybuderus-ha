@@ -102,6 +102,11 @@ class MyBuderusEnergyCoordinator(DataUpdateCoordinator[dict[str, float | None]])
         )
         self._acc = EnergyAccumulator()
 
+    @property
+    def gateway_id(self) -> str:
+        """Return the gateway device ID."""
+        return self._main.gateway_id
+
     async def async_load(self) -> None:
         """Restore counters from storage."""
         stored = await self._store.async_load()
