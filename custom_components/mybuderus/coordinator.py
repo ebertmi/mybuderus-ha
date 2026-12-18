@@ -1,4 +1,5 @@
 """DataUpdateCoordinator for myBuderus."""
+import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
@@ -44,6 +45,8 @@ class MyBuderusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_success_at: float | None = None
         self._consecutive_failures: int = 0
         self._outage_issue_active: bool = False
+        # Serializes token refreshes: the energy coordinator shares this token.
+        self._refresh_lock = asyncio.Lock()
 
         expires_in_min = max(0, (self._expires_at - time.time()) / 60)
         _LOGGER.info("Coordinator initialized, token expires in %dm", int(expires_in_min))
@@ -52,6 +55,12 @@ class MyBuderusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def gateway_id(self) -> str:
         """Return the gateway device ID."""
         return self._gateway_id
+
+    async def async_get_access_token(self) -> str:
+        """Return a valid access token, refreshing it if it is about to expire."""
+        if time.time() > self._expires_at - 60:
+            await self._do_token_refresh()
+        return self._access_token
 
     def _format_last_success(self) -> str:
         """Return human-readable elapsed time since last successful poll."""
@@ -122,6 +131,14 @@ class MyBuderusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
     async def _do_token_refresh(self) -> None:
+        """Refresh the access token unless a concurrent caller already did."""
+        token_before = self._access_token
+        async with self._refresh_lock:
+            if self._access_token != token_before:
+                return
+            await self._refresh_tokens()
+
+    async def _refresh_tokens(self) -> None:
         """Refresh the access token and persist new tokens to config entry."""
         try:
             token_data = await refresh_access_token(self._session, self._refresh_token)

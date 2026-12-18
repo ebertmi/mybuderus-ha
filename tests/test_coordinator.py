@@ -351,3 +351,57 @@ async def test_auth_failure_clears_outage_issue(hass, coordinator):
             await coordinator._async_update_data()
     mock_clear.assert_called_once()
     assert coordinator._outage_issue_active is False
+
+
+@pytest.mark.asyncio
+async def test_get_access_token_returns_current_when_valid(hass, coordinator):
+    with patch(
+        "custom_components.mybuderus.coordinator.refresh_access_token",
+        new=AsyncMock(),
+    ) as mock_refresh:
+        token = await coordinator.async_get_access_token()
+
+    assert token == "acc_token"
+    mock_refresh.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_access_token_refreshes_when_expiring(hass, coordinator):
+    coordinator._expires_at = time.time() + 30
+    new_token = {
+        "access_token": "new_acc",
+        "refresh_token": "new_ref",
+        "expires_in": 3600,
+    }
+    with patch(
+        "custom_components.mybuderus.coordinator.refresh_access_token",
+        new=AsyncMock(return_value=new_token),
+    ), patch.object(hass.config_entries, "async_update_entry"):
+        token = await coordinator.async_get_access_token()
+
+    assert token == "new_acc"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_token_requests_refresh_only_once(hass, coordinator):
+    import asyncio
+
+    coordinator._expires_at = time.time() - 10
+    calls = []
+
+    async def _refresh(session, refresh_token):
+        calls.append(refresh_token)
+        await asyncio.sleep(0)
+        return {"access_token": "new_acc", "refresh_token": "new_ref", "expires_in": 3600}
+
+    with patch(
+        "custom_components.mybuderus.coordinator.refresh_access_token",
+        side_effect=_refresh,
+    ), patch.object(hass.config_entries, "async_update_entry"):
+        tokens = await asyncio.gather(
+            coordinator.async_get_access_token(),
+            coordinator.async_get_access_token(),
+        )
+
+    assert calls == ["ref_token"]
+    assert tokens == ["new_acc", "new_acc"]

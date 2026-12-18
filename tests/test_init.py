@@ -28,6 +28,9 @@ async def setup_entry(hass):
     with patch(
         "custom_components.mybuderus.coordinator.get_bulk",
         new=AsyncMock(return_value=BULK_DATA),
+    ), patch(
+        "custom_components.mybuderus.energy.get_recording",
+        new=AsyncMock(return_value=1.0),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -60,3 +63,35 @@ async def test_options_update_reloads_entry(hass, setup_entry):
         await hass.async_block_till_done()
 
     mock_reload.assert_called_once_with(setup_entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_setup_succeeds_when_energy_fetch_fails(hass):
+    import aiohttp
+    from homeassistant.config_entries import ConfigEntryState
+    from homeassistant.const import STATE_UNAVAILABLE
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=dict(ENTRY_DATA),
+        options={CONF_SCAN_INTERVAL: 300},
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.mybuderus.coordinator.get_bulk",
+        new=AsyncMock(return_value=BULK_DATA),
+    ), patch(
+        "custom_components.mybuderus.energy.get_recording",
+        new=AsyncMock(side_effect=aiohttp.ClientError("boom")),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    states = {s.name: s.state for s in hass.states.async_all("sensor")}
+
+    def state_of(name: str) -> str:
+        return next(v for k, v in states.items() if k.endswith(name))
+
+    assert state_of("Kompressorstatus") == "off"
+    assert state_of("Stromverbrauch Wärmepumpe") == STATE_UNAVAILABLE

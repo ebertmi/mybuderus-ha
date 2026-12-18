@@ -1,6 +1,6 @@
 # myBuderus — Home Assistant Integration
 
-Unofficial Home Assistant custom component for Bosch/Buderus heat pumps (HMC310 / MX300 and compatible). Provides 14 read-only sensor entities via the Bosch Pointt API.
+Unofficial Home Assistant custom component for Bosch/Buderus heat pumps (HMC310 / MX300 and compatible). Provides 20 read-only sensor entities via the Bosch Pointt API, including energy counters for the Home Assistant energy dashboard.
 
 ![myBuderus sensors in Home Assistant](screenshots/home-assistant-hwr-overview-sensors.png)
 
@@ -24,6 +24,29 @@ Unofficial Home Assistant custom component for Bosch/Buderus heat pumps (HMC310 
 | Systemmodus | Season optimizer mode | — |
 
 All sensors are polled via a single bulk request. The default polling interval is 300 seconds (configurable down to 30 seconds).
+
+## Energy sensors
+
+| Entity | Description | Unit |
+|---|---|---|
+| Stromverbrauch Wärmepumpe | Electricity used by the heat pump (compressor + backup heater) | kWh |
+| Stromverbrauch Kompressor | Electricity used by the compressor | kWh |
+| Stromverbrauch Heizstab | Electricity used by the backup heater | kWh |
+| Erzeugte Wärme | Heat produced | kWh |
+| Stromverbrauch Heizung | Compressor electricity for space heating | kWh |
+| Stromverbrauch Warmwasser | Compressor electricity for domestic hot water | kWh |
+
+The values come from the heat pump's energy monitoring (the same data the myBuderus app shows). They are counters that only go up, like a meter:
+
+- The heat pump records energy per hour; new hours usually appear within an hour.
+- The integration fetches them every 30 minutes, independent of the polling interval above.
+- Counting starts when the integration is installed — past history is not imported.
+- Resolution is 1 kWh per hour (as reported by the heat pump).
+- A sensor shows as unavailable if your heat pump does not report that value.
+
+### Energy dashboard
+
+Go to **Settings → Dashboards → Energy**, and under **Individual devices** add **Stromverbrauch Wärmepumpe**. Home Assistant then shows the heat pump's daily consumption next to your grid, solar and battery data.
 
 ## Installation
 
