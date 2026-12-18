@@ -179,3 +179,43 @@ async def test_state_restored_from_store(hass, hass_storage):
         now=datetime(2026, 12, 19, 0, 30, tzinfo=timezone.utc),
     )
     assert data[P] == 13.0
+
+
+@pytest.mark.asyncio
+async def test_outage_longer_than_a_day_catches_up_missed_days(hass):
+    coord, _ = _make(hass)
+    await coord.async_load()
+    await _run(coord, {(P, D18): 10.0})
+    # No successful poll until the 21st: the rest of the 18th, the whole
+    # 19th and 20th, and the 21st so far must all be counted.
+    data = await _run(
+        coord,
+        {
+            (P, D18): 12.0,
+            (P, date(2026, 12, 19)): 20.0,
+            (P, date(2026, 12, 20)): 15.0,
+            (P, date(2026, 12, 21)): 3.0,
+        },
+        now=datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc),
+    )
+    assert data[P] == 50.0
+
+
+@pytest.mark.asyncio
+async def test_catch_up_is_capped_at_seven_days(hass):
+    coord, _ = _make(hass)
+    await coord.async_load()
+    await _run(coord, {(P, D18): 10.0})
+    days = []
+
+    async def _get(session, token, gateway_id, path, day):
+        days.append(day)
+        return 0.0
+
+    with patch("custom_components.mybuderus.energy.get_recording", side_effect=_get), patch(
+        "custom_components.mybuderus.energy.dt_util.now",
+        return_value=datetime(2027, 1, 18, 9, 0, tzinfo=timezone.utc),
+    ):
+        await coord._async_update_data()
+
+    assert min(days) == date(2027, 1, 11)

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
+MAX_CATCH_UP_DAYS = 7
 COMPRESSOR_PATH = "/heatSources/emon/total/compressor"
 EHEATER_PATH = "/heatSources/emon/total/eheater"
 
@@ -39,6 +40,8 @@ class EnergyAccumulator:
         self.totals: dict[str, float] = {}
         self.day_sums: dict[str, dict[str, float]] = {}
         self.initialized: bool = False
+        # Last day covered by a successful poll (ISO); used to catch up after outages.
+        self.last_day: str | None = None
 
     def apply(self, path: str, day: date, day_sum: float, count: bool = True) -> None:
         """Record the latest sum for a day; add any growth to the counter if count."""
@@ -64,6 +67,7 @@ class EnergyAccumulator:
             "totals": dict(self.totals),
             "day_sums": {p: dict(d) for p, d in self.day_sums.items()},
             "initialized": self.initialized,
+            "last_day": self.last_day,
         }
 
     @classmethod
@@ -76,6 +80,7 @@ class EnergyAccumulator:
             for p, d in data.get("day_sums", {}).items()
         }
         acc.initialized = bool(data.get("initialized", False))
+        acc.last_day = data.get("last_day")
         return acc
 
 
@@ -131,10 +136,17 @@ class MyBuderusEnergyCoordinator(DataUpdateCoordinator[dict[str, float | None]])
 
         today = dt_util.now().date()
         yesterday = today - timedelta(days=1)
+        # After an outage, also fetch the days since the last successful poll.
+        start = yesterday
+        if self._acc.last_day is not None:
+            start = min(start, date.fromisoformat(self._acc.last_day))
+        start = max(start, today - timedelta(days=MAX_CATCH_UP_DAYS))
+        days = [start + timedelta(days=i) for i in range((today - start).days + 1)]
+
         fetched: list[tuple[str, date, float]] = []
         try:
             for path in ENERGY_PATHS:
-                for day in (yesterday, today):
+                for day in days:
                     day_sum = await get_recording(
                         self._session, token, self._main.gateway_id, path, day
                     )
@@ -145,9 +157,10 @@ class MyBuderusEnergyCoordinator(DataUpdateCoordinator[dict[str, float | None]])
 
         first_run = not self._acc.initialized
         for path, day, day_sum in fetched:
-            self._acc.apply(path, day, day_sum, count=not (first_run and day == yesterday))
+            self._acc.apply(path, day, day_sum, count=not (first_run and day != today))
         self._acc.prune({today, yesterday})
         self._acc.initialized = True
+        self._acc.last_day = today.isoformat()
         await self._store.async_save(self._acc.to_dict())
 
         _LOGGER.debug("Energy data retrieved (%d day sums)", len(fetched))
