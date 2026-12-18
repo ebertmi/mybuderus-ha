@@ -30,6 +30,10 @@ MIN_SCAN_INTERVAL = 30
 OUTAGE_REPAIR_THRESHOLD = 3600  # seconds of consecutive failure before repair issue fires
 CONF_SCAN_INTERVAL = "scan_interval"
 
+# Energy monitoring
+ENERGY_SCAN_INTERVAL = 1800  # seconds; recordings are hourly
+ENERGY_TOTAL_KEY = "electricity_total"  # compressor + eheater
+
 
 @dataclass(frozen=True, kw_only=True)
 class MyBuderusSensorDescription(SensorEntityDescription):

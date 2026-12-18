@@ -1,8 +1,29 @@
 """Energy monitoring for myBuderus: monotonic kWh counters from daily recordings."""
 from __future__ import annotations
 
-from datetime import date
-from typing import Any
+import logging
+from datetime import date, timedelta
+from typing import TYPE_CHECKING, Any
+
+import aiohttp
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
+
+from .api import ENERGY_PATHS, get_recording
+from .const import DOMAIN, ENERGY_SCAN_INTERVAL, ENERGY_TOTAL_KEY
+
+if TYPE_CHECKING:
+    from .coordinator import MyBuderusCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+STORAGE_VERSION = 1
+COMPRESSOR_PATH = "/heatSources/emon/total/compressor"
+EHEATER_PATH = "/heatSources/emon/total/eheater"
 
 
 class EnergyAccumulator:
@@ -56,3 +77,73 @@ class EnergyAccumulator:
         }
         acc.initialized = bool(data.get("initialized", False))
         return acc
+
+
+class MyBuderusEnergyCoordinator(DataUpdateCoordinator[dict[str, float | None]]):
+    """Polls the energy recordings and keeps persisted kWh counters."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        session: aiohttp.ClientSession,
+        entry: ConfigEntry,
+        main: MyBuderusCoordinator,
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN}_energy",
+            update_interval=timedelta(seconds=ENERGY_SCAN_INTERVAL),
+        )
+        self._session = session
+        self._main = main
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.energy.{entry.entry_id}"
+        )
+        self._acc = EnergyAccumulator()
+
+    async def async_load(self) -> None:
+        """Restore counters from storage."""
+        stored = await self._store.async_load()
+        self._acc = EnergyAccumulator.from_dict(stored) if stored else EnergyAccumulator()
+
+    def _snapshot(self) -> dict[str, float | None]:
+        data: dict[str, float | None] = {
+            path: self._acc.totals.get(path) for path in ENERGY_PATHS
+        }
+        compressor = data[COMPRESSOR_PATH]
+        data[ENERGY_TOTAL_KEY] = (
+            None if compressor is None else compressor + (data[EHEATER_PATH] or 0.0)
+        )
+        return data
+
+    async def _async_update_data(self) -> dict[str, float | None]:
+        """Fetch today's and yesterday's sums and advance the counters."""
+        try:
+            token = await self._main.async_get_access_token()
+        except (ConfigEntryAuthFailed, UpdateFailed) as err:
+            raise UpdateFailed(f"No valid access token for energy data: {err}") from err
+
+        today = dt_util.now().date()
+        yesterday = today - timedelta(days=1)
+        fetched: list[tuple[str, date, float]] = []
+        try:
+            for path in ENERGY_PATHS:
+                for day in (yesterday, today):
+                    day_sum = await get_recording(
+                        self._session, token, self._main.gateway_id, path, day
+                    )
+                    if day_sum is not None:
+                        fetched.append((path, day, day_sum))
+        except aiohttp.ClientError as err:
+            raise UpdateFailed(f"Energy data could not be fetched: {err}") from err
+
+        first_run = not self._acc.initialized
+        for path, day, day_sum in fetched:
+            self._acc.apply(path, day, day_sum, count=not (first_run and day == yesterday))
+        self._acc.prune({today, yesterday})
+        self._acc.initialized = True
+        await self._store.async_save(self._acc.to_dict())
+
+        _LOGGER.debug("Energy data retrieved (%d day sums)", len(fetched))
+        return self._snapshot()
