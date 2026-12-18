@@ -53,6 +53,12 @@ class MyBuderusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the gateway device ID."""
         return self._gateway_id
 
+    async def async_get_access_token(self) -> str:
+        """Return a valid access token, refreshing it if it is about to expire."""
+        if time.time() > self._expires_at - 60:
+            await self._do_token_refresh()
+        return self._access_token
+
     def _format_last_success(self) -> str:
         """Return human-readable elapsed time since last successful poll."""
         if self._last_success_at is None:
